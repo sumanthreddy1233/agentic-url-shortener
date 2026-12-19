@@ -1,5 +1,5 @@
 # agentic-url-shortener
-Java 21 multi-module project. See the [architecture](docs/architecture.md) for the planned platform.
+Java 21 multi-module project. See the [architecture](docs/architecture.md) and [testing guide](docs/testing-strategy.md) for coverage, prerequisites and scenario commands.
 
 ## Run an engineering workflow
 

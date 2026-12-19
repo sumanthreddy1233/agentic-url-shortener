@@ -7,6 +7,7 @@ import org.testcontainers.containers.GenericContainer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -15,9 +16,10 @@ import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+@Testcontainers(disabledWithoutDocker = true)
+@DirtiesContext
 @SpringBootTest
 @ActiveProfiles("infra")
-@Testcontainers(disabledWithoutDocker = true)
 class LinkInfrastructureTest {
     @Container static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
     @Container static final KafkaContainer kafka = new KafkaContainer("apache/kafka:3.9.1");
@@ -36,6 +38,23 @@ class LinkInfrastructureTest {
     @Autowired LinkService links;
     @Autowired LinkCache cache;
     @Autowired JdbcClient db;
+    @Autowired LinkRepository repository;
+
+    @Test
+    void expiredDestinationIsRejectedOnBothWarmAndColdReads() {
+        var instant = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        var expiry = instant.plusSeconds(120);
+        var initial = new LinkService(repository, () -> "ttl", java.time.Clock.fixed(instant, java.time.ZoneOffset.UTC));
+        var link = initial.create("https://example.org/temporary", "ttl", expiry);
+        assertThat(initial.resolve("ttl")).isEqualTo(link.originalUrl());
+        assertThat(cache.get("ttl")).isPresent();
+        var later = new LinkService(repository, () -> "ttl", java.time.Clock.fixed(expiry, java.time.ZoneOffset.UTC));
+        assertThatThrownBy(() -> later.resolve("ttl")).isInstanceOfSatisfying(LinkException.class,
+                error -> assertThat(error.reason).isEqualTo(LinkException.Reason.EXPIRED));
+        cache.evict("ttl");
+        assertThatThrownBy(() -> later.resolve("ttl")).isInstanceOfSatisfying(LinkException.class,
+                error -> assertThat(error.reason).isEqualTo(LinkException.Reason.EXPIRED));
+    }
 
     @Test
     void persistsWarmsAndEvicts() {
