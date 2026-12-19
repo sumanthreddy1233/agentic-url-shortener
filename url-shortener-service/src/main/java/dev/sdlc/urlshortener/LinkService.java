@@ -50,7 +50,7 @@ class LinkService {
     }
 
     URI resolve(String code) {
-        var link = metadata(code);
+        var link = links.lookup(code).orElseThrow(LinkService::missing);
         if (!link.active()) throw missing();
         if (link.expiresAt() != null && !clock.instant().isBefore(link.expiresAt())) {
             throw new LinkException(EXPIRED, "Link has expired.");

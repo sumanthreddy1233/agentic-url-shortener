@@ -1,0 +1,7 @@
+**
+!url-shortener-service/
+!url-shortener-service/target/
+!url-shortener-service/target/*.jar
+!analytics-service/
+!analytics-service/target/
+!analytics-service/target/*.jar

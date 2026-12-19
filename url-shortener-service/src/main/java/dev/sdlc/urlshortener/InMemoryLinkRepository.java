@@ -6,6 +6,7 @@ import java.util.concurrent.ConcurrentMap;
 import org.springframework.stereotype.Repository;
 
 @Repository
+@org.springframework.context.annotation.Profile("!infra")
 class InMemoryLinkRepository implements LinkRepository {
     private final ConcurrentMap<String, ShortLink> links = new ConcurrentHashMap<>();
 

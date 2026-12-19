@@ -11,8 +11,11 @@ import org.springframework.web.bind.annotation.*;
 class LinkController {
     private final LinkService service;
 
-    LinkController(LinkService service) {
+    private final org.springframework.context.ApplicationEventPublisher events;
+
+    LinkController(LinkService service, org.springframework.context.ApplicationEventPublisher events) {
         this.service = service;
+        this.events = events;
     }
 
     record CreateLink(String originalUrl, String customAlias, Instant expiresAt) {}
@@ -35,8 +38,12 @@ class LinkController {
     }
 
     @GetMapping("/{code:[a-zA-Z0-9_-]+}")
-    ResponseEntity<Void> redirect(@PathVariable String code) {
+    ResponseEntity<Void> redirect(@PathVariable String code, jakarta.servlet.http.HttpServletRequest request) {
+        URI destination = service.resolve(code);
+        if ("GET".equals(request.getMethod())) events.publishEvent(new Click(code));
         return ResponseEntity.status(HttpStatus.FOUND).cacheControl(CacheControl.noStore())
-                .location(service.resolve(code)).build();
+                .location(destination).build();
     }
+
+    record Click(String code) {}
 }
