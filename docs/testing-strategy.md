@@ -32,3 +32,29 @@ The orchestrator cases use deterministic replay and test-only accounts. Greenfie
 The Redis expiry case advances the resolver clock to the stored cutoff without waiting for the Redis key to expire. The Kafka failure case follows an invalid event with a valid event on the same partition. A dead-letter record and one counted click must both appear. Retries can generate expected error logs.
 
 Inspect the XML and text reports under each module's target/surefire-reports directory. These tests validate service behavior and orchestration of draft work. They do not assess live model output, generated application compilation, or production deployment. The URL and analytics tests use separate brokers. For the cross-service redirect-to-click walkthrough, follow the Compose instructions in the README.
+
+## CI quality gates
+
+The GitHub Actions workflow runs on pull requests, pushes to main and manual dispatch. It uses an Ubuntu runner, Java 21, Node 24, Python 3 and Docker. The job runs the replay adapter and needs no model credentials. It builds local images without publishing or deploying them.
+
+Maven generates per-service JaCoCo reports under `target/site/jacoco`. The separate report check requires at least 80% line and 60% branch coverage **in each service**. It rejects missing infrastructure suites, missing coverage, empty test reports, failed tests and skips. These are project thresholds. The assessment does not specify percentages.
+
+To reproduce the checks from PowerShell, start Docker, set JAVA_HOME and use the local Compose configuration from the README. Leave ports 8080 and 5173 available for Playwright.
+
+```powershell
+docker compose config --quiet
+python -m unittest discover -s ci
+.\mvnw.cmd -B -ntp clean verify
+python ci/verify_reports.py
+docker compose build shortener analytics
+Set-Location dashboard
+npm.cmd ci
+npm.cmd audit --audit-level=high
+npm.cmd run format:check
+npm.cmd run build
+npx.cmd --no-install playwright install chromium
+$env:PW_CHANNEL = 'chromium'
+npm.cmd run test:e2e
+```
+
+The job summary lists test counts and coverage. The verification artifact retains available Surefire XML, JaCoCo reports and two replay screenshots for seven days. A failed build may only produce partial evidence. The job does not enable branch protection or authorize a release.

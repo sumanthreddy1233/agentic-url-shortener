@@ -1,0 +1,83 @@
+name: Build and verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Services and dashboard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      WORKFLOW_MODE: replay
+      PW_CHANNEL: chromium
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Check Docker and Compose configuration
+        env:
+          POSTGRES_PASSWORD: validation-only
+          URL_PASSWORD: validation-only
+          ANALYTICS_PASSWORD: validation-only
+        run: |
+          docker info > /dev/null
+          docker compose config --quiet
+      - name: Test the quality checks
+        run: python3 -m unittest discover -s ci
+      - name: Compile, test and package Java services
+        run: ./mvnw -B -ntp clean verify
+      - name: Require integration tests and coverage
+        run: python3 ci/verify_reports.py >> "$GITHUB_STEP_SUMMARY"
+      - name: Build local service images
+        env:
+          POSTGRES_PASSWORD: validation-only
+          URL_PASSWORD: validation-only
+          ANALYTICS_PASSWORD: validation-only
+        run: docker compose build shortener analytics
+      - name: Install dashboard dependencies and check quality
+        working-directory: dashboard
+        run: |
+          npm ci
+          npm audit --audit-level=high
+          npm run format:check
+          npm run build
+      - name: Exercise engineer and reviewer flows
+        working-directory: dashboard
+        run: |
+          npx --no-install playwright install --with-deps chromium
+          npm run test:e2e
+      - name: Retain test reports and replay screenshots
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: verification-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          include-hidden-files: true
+          path: |
+            *-service/target/surefire-reports/TEST-*.xml
+            *-service/target/site/jacoco/
+            .local/dashboard-desktop.png
+            .local/dashboard-mobile.png
+          if-no-files-found: warn

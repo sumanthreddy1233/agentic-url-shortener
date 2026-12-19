@@ -1,6 +1,8 @@
 # agentic-url-shortener
 Java 21 multi-module project. See the [architecture](docs/architecture.md) and [testing guide](docs/testing-strategy.md) for coverage, prerequisites and scenario commands.
 
+[Build and verify](.github/workflows/ci.yml) checks pull requests and pushes to main. See [CI quality gates](docs/testing-strategy.md#ci-quality-gates) for coverage thresholds and local reproduction.
+
 ## Open the dashboard
 
 Build the services with `.\mvnw.cmd clean verify` from the repository root. For a local replay demo, start the orchestrator in PowerShell with two distinct passwords. The following example uses PowerShell 7.
