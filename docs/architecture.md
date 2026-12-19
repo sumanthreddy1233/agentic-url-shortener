@@ -1,6 +1,6 @@
 # Agentic SDLC platform
 
-This document describes the approved design. The initial build supplies three Spring Boot entry points and context tests. Feature commits and execution evidence establish which capabilities are operational.
+This document describes the implemented prototype and its boundaries. The [requirement map](requirement-traceability.md) links assessment criteria to implementation and evidence.
 
 ## Service boundaries
 
@@ -23,7 +23,13 @@ flowchart LR
   URL --> Kafka --> Analytics --> Counts[(Click aggregates)]
 ```
 
-The React dashboard reads snapshots over REST and subscribes to events over SSE. After reconnecting it fetches current state. The redirect path has no orchestration or inference dependency.
+The React dashboard polls REST snapshots every 2.5 seconds. It does not use SSE. The redirect path has no orchestration or inference dependency.
+
+## Orchestration boundary
+
+The orchestrator runs a fixed, validated dependency graph with ten named stages. Replay provides deterministic examples. Optional Spring AI calls draft structured artifacts but have no source-writing or shell tools. Java validates workflow state, retry budgets, revisions, policies and approval digests. A reviewed summary reaches DRAFT_APPROVED. This is draft approval, not a code merge or release.
+
+PostgreSQL is supported and covered by Testcontainers. The local dashboard guide uses a separate H2 database. An optional OpenAI API key configures runtime inference. A ChatGPT subscription does not provide this API credential.
 
 ## Redirect contract
 
@@ -37,4 +43,4 @@ Click events have unique IDs. Insert a consumer receipt and update counts in one
 
 Use separate database roles and Flyway histories per schema. Compose runs the local stack. Kubernetes deployments use separate service accounts, health probes, resource limits and external secrets. Run generated builds in disposable containers without host credentials or Docker socket access. Restrict networking and use a preloaded dependency cache. Fail closed if isolation is unavailable.
 
-See [orchestration](orchestration-design.md), [decisions](engineering-decisions.md) and [scenario checks](scenarios.md).
+See [orchestration](orchestration-design.md), [decisions](engineering-decisions.md), [governance](governance.md), [recovery](failure-recovery.md) and [scenarios](scenarios.md).
