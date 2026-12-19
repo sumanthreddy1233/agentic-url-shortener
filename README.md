@@ -3,28 +3,30 @@ Java 21 multi-module project. See the [architecture](docs/architecture.md) for t
 
 ## Run an engineering workflow
 
-From the repository root with JDK 21 and JAVA_HOME configured, run `.\mvnw.cmd -pl orchestrator-service spring-boot:run`. This service runs separately from the application stack. Use a trusted local machine. Authentication and approval actions are pending.
+From the repository root with JDK 21 and JAVA_HOME configured, set distinct ENGINEER_PASSWORD and REVIEWER_PASSWORD environment variables before running `.\mvnw.cmd -pl orchestrator-service spring-boot:run`. Both local accounts are disabled if either password is missing. Only health checks are public. The orchestrator uses HTTP Basic on loopback for this demo. Keep it local. See [review policy](docs/governance.md).
 
 In a second PowerShell terminal submit an ambiguous requirement. Read the workflow until its state is WAITING_FOR_CLARIFICATION.
 
 ```powershell
 $api = 'http://localhost:8080/api/v1/workflows'
+$engineer = Get-Credential -UserName engineer -Message 'Engineer account'
+$headers = @{ 'X-Workflow-Request' = '1' }
 $request = @{ requirement = 'Make links enterprise ready' } | ConvertTo-Json
-$flow = Invoke-RestMethod -Method Post -Uri $api -ContentType application/json -Body $request
+$flow = Invoke-RestMethod -Method Post -Uri $api -Credential $engineer -Headers $headers -ContentType application/json -Body $request
 $url = "$api/$($flow.id)"
-Invoke-RestMethod $url | ConvertTo-Json -Depth 8
+Invoke-RestMethod $url -Credential $engineer | ConvertTo-Json -Depth 8
 ```
 
 Stop and restart the process in the same working directory to check persistence. Then supply the missing behavior.
 
 ```powershell
 $answer = @{ answer = 'Return 410 at expiration even on a Redis hit' } | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri "$url/clarifications" -ContentType application/json -Body $answer
-Invoke-RestMethod "$url/graph" | Format-Table stage,state,attempt
-(Invoke-RestMethod $url).history | Format-Table
+Invoke-RestMethod -Method Post -Uri "$url/clarifications" -Credential $engineer -Headers $headers -ContentType application/json -Body $answer
+Invoke-RestMethod "$url/graph" -Credential $engineer | Format-Table stage,state,attempt
+(Invoke-RestMethod $url -Credential $engineer).history | Format-Table
 ```
 
-The second plan should reach WAITING_FOR_APPROVAL. This is a draft review stop. Nothing is applied, compiled or promoted by the workflow. The default replay adapter uses deterministic URL creation and expiration examples. It does not perform live inference. The graph has fixed mandatory dependencies. The planning stage produces a task brief within that graph.
+The second plan pauses at WAITING_FOR_APPROVAL after architecture and again after summary. Follow the [review walkthrough](docs/governance.md) at each pause. Nothing is applied, compiled or promoted by the workflow. The default replay adapter uses deterministic URL creation and expiration examples. It does not perform live inference. The graph has fixed mandatory dependencies. The planning stage produces a task brief within that graph.
 
 * Default storage is a local H2 file under the process working directory in `.local`. For PostgreSQL set WORKFLOW_DB_URL, WORKFLOW_DB_USER and WORKFLOW_DB_PASSWORD to a JDBC URL and a dedicated role owning the orchestration schema. Flyway initializes the tables.
 * For live Spring AI inference set WORKFLOW_MODE to openai, WORKFLOW_MODEL to a compatible model and OPENAI_API_KEY in the process environment. This sends requirements, answers, upstream drafts and Java filename inventory to the provider and can incur charges. Use sanitized requests only. The worker resumes only workflows matching its provider and model.

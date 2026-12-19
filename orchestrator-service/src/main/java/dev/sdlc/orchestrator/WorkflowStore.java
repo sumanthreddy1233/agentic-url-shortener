@@ -1,6 +1,7 @@
 package dev.sdlc.orchestrator;
 
 import static dev.sdlc.orchestrator.Workflow.*;
+import dev.sdlc.orchestrator.ReviewPolicy.Review;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -148,8 +149,86 @@ class WorkflowStore {
         record(id, row.version, claim.stage(), claim.attempt(), state);
         if (result == null) stop(id, row.version, "FAILED");
         else if (question) stop(id, row.version, "WAITING_FOR_CLARIFICATION");
-        else if (claim.stage() == Stage.SUMMARY) stop(id, row.version, "WAITING_FOR_APPROVAL");
+        else if (ReviewPolicy.requiresReview(claim.stage())) {
+            stop(id, row.version, "WAITING_FOR_APPROVAL");
+            issue(read(id), claim.stage());
+        }
         return true;
+    }
+
+    public List<Review> reviews(UUID id) {
+        return db.sql("SELECT * FROM orchestration.review WHERE workflow_id=? ORDER BY expires_at")
+                .param(id).query((rs, n) -> {
+                    Timestamp decided = rs.getTimestamp("decided_at");
+                    return new Review(rs.getObject("id", UUID.class), id, rs.getInt("version"),
+                            Stage.valueOf(rs.getString("stage")), rs.getString("digest"),
+                            rs.getString("policy_version"), rs.getTimestamp("expires_at").toInstant(),
+                            rs.getString("status"), rs.getString("reviewer"), rs.getString("reason"),
+                            decided == null ? null : decided.toInstant());
+                }).list();
+    }
+
+    private Review issue(Workflow workflow, Stage stage) {
+        UUID review = UUID.randomUUID();
+        db.sql("""
+                INSERT INTO orchestration.review(id, workflow_id, version, stage, digest,
+                    policy_version, expires_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING')
+                """).params(review, workflow.id(), workflow.version(), stage.name(),
+                        ReviewPolicy.digest(workflow, stage), ReviewPolicy.VERSION,
+                        Timestamp.from(Instant.now().plusSeconds(1800))).update();
+        record(workflow.id(), workflow.version(), stage, 0, "REVIEW_REQUESTED " + review);
+        return pending(workflow);
+    }
+
+    private Review pending(Workflow workflow) {
+        if (!workflow.state().equals("WAITING_FOR_APPROVAL")) throw conflict();
+        return reviews(workflow.id()).stream().filter(r -> r.status().equals("PENDING")
+                && r.version() == workflow.version()).findFirst().orElseThrow(WorkflowStore::conflict);
+    }
+
+    private boolean current(Workflow workflow, Review review) {
+        return ReviewPolicy.VERSION.equals(review.policyVersion()) && Instant.now().isBefore(review.expiresAt())
+                && ReviewPolicy.requiresReview(review.stage())
+                && ReviewPolicy.digest(workflow, review.stage()).equals(review.digest());
+    }
+
+    private static ResponseStatusException conflict() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "Review is no longer applicable");
+    }
+
+    @Transactional
+    public Review renew(UUID id, String actor) {
+        Workflow workflow = read(id);
+        Review review = pending(workflow);
+        if (current(workflow, review)) throw conflict();
+        db.sql("UPDATE orchestration.review SET status='SUPERSEDED' WHERE id=?").param(review.id()).update();
+        record(id, workflow.version(), review.stage(), 0, "RENEWED " + review.id() + " by " + actor);
+        return issue(workflow, review.stage());
+    }
+
+    @Transactional
+    public Workflow decide(UUID reviewId, String digest, String reason, String actor, boolean approve) {
+        if (reason == null || reason.isBlank() || reason.length() > 1000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Provide a decision reason");
+        }
+        UUID id = db.sql("SELECT workflow_id FROM orchestration.review WHERE id=?")
+                .param(reviewId).query(UUID.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        // read() locks the workflow until this transaction commits, serializing competing decisions.
+        Workflow workflow = read(id);
+        Review review = pending(workflow);
+        if (!review.id().equals(reviewId) || !review.digest().equals(digest) || !current(workflow, review)) {
+            throw conflict();
+        }
+        String decision = approve ? "APPROVED" : "REJECTED";
+        db.sql("""
+                UPDATE orchestration.review SET status=?, reviewer=?, reason=?, decided_at=CURRENT_TIMESTAMP
+                WHERE id=?
+                """).params(decision, actor, reason.strip(), reviewId).update();
+        record(id, workflow.version(), review.stage(), 0, decision + " " + reviewId + " by " + actor);
+        String next = !approve ? "SAFE_STOPPED" : review.stage() == Stage.ARCHITECTURE ? "RUNNING" : "DRAFT_APPROVED";
+        stop(id, workflow.version(), next);
+        return read(id);
     }
 
     private void stop(UUID id, int version, String state) {
