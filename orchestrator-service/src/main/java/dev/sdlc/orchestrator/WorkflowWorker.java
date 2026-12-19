@@ -36,7 +36,8 @@ class WorkflowWorker {
                         try {
                             result = agents.run(claim);
                         } catch (Exception failure) {
-                            result = null;
+                            store.fail(claim, Failure.classify(failure), Instant.now());
+                            return;
                         }
                         store.finish(claim, result, Instant.now());
                     } finally {

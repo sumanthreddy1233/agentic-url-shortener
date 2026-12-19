@@ -26,7 +26,7 @@ Invoke-RestMethod "$url/graph" -Credential $engineer | Format-Table stage,state,
 (Invoke-RestMethod $url -Credential $engineer).history | Format-Table
 ```
 
-The second plan pauses at WAITING_FOR_APPROVAL after architecture and again after summary. Follow the [review walkthrough](docs/governance.md) at each pause. Nothing is applied, compiled or promoted by the workflow. The default replay adapter uses deterministic URL creation and expiration examples. It does not perform live inference. The graph has fixed mandatory dependencies. The planning stage produces a task brief within that graph.
+The second plan pauses at WAITING_FOR_APPROVAL after architecture and again after summary. Follow the [review walkthrough](docs/governance.md) at each pause. Nothing is applied, compiled or promoted by the workflow. The default replay adapter uses deterministic URL creation and expiration examples. It does not perform live inference. See [replanning and draft rollback](docs/failure-recovery.md) to revise dependencies, inspect reused work and recover an earlier plan.
 
 * Default storage is a local H2 file under the process working directory in `.local`. For PostgreSQL set WORKFLOW_DB_URL, WORKFLOW_DB_USER and WORKFLOW_DB_PASSWORD to a JDBC URL and a dedicated role owning the orchestration schema. Flyway initializes the tables.
 * For live Spring AI inference set WORKFLOW_MODE to openai, WORKFLOW_MODEL to a compatible model and OPENAI_API_KEY in the process environment. This sends requirements, answers, upstream drafts and Java filename inventory to the provider and can incur charges. Use sanitized requests only. The worker resumes only workflows matching its provider and model.

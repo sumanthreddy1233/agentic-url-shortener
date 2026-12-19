@@ -36,12 +36,16 @@ class WorkflowSecurity {
                 // Browser forms cannot set this header. Cross-origin requests have no CORS grant.
                 .csrf(c -> c.ignoringRequestMatchers(request -> "1".equals(request.getHeader("X-Workflow-Request"))))
                 .authorizeHttpRequests(auth -> auth
+                        // Preserve the original HTTP status when Boot renders an internal error dispatch.
+                        .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/workflows/**").hasAnyRole("ENGINEER", "REVIEWER")
                         .requestMatchers(HttpMethod.POST, "/api/v1/approvals/*/approve",
                                 "/api/v1/approvals/*/reject").hasRole("REVIEWER")
                         .requestMatchers(HttpMethod.POST, "/api/v1/workflows",
                                 "/api/v1/workflows/*/clarifications",
+                                "/api/v1/workflows/*/replan",
+                                "/api/v1/workflows/*/rollback",
                                 "/api/v1/workflows/*/renew").hasRole("ENGINEER")
                         .anyRequest().denyAll())
                 .build();

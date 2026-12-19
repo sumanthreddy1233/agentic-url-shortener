@@ -7,10 +7,11 @@ import java.util.UUID;
 
 record Workflow(UUID id, String requirement, String answer, String state, String provider, int version,
                 List<Task> tasks, List<Decision> history) {
-    record Task(Stage stage, String state, int attempt, List<Stage> requires, String output) {}
+    record Task(Stage stage, String state, int attempt, List<Stage> requires, String output,
+                String instruction, Integer reusedFrom, Instant retryAt) {}
     record Decision(long sequence, int version, String stage, int attempt, String action, Instant at) {}
     record Claim(UUID id, int version, Stage stage, int attempt, String requirement, String answer,
-                 Map<Stage, String> inputs) {}
+                 Map<Stage, String> inputs, String instruction) {}
     record Result(String artifact, String question) {
         Result {
             if (artifact == null || artifact.isBlank() || artifact.length() > 16000

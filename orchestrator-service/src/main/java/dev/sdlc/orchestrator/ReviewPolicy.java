@@ -25,6 +25,9 @@ final class ReviewPolicy {
                     workflow.requirement(), workflow.answer());
             for (var task : workflow.tasks()) {
                 add(hash, task.stage(), task.requires(), task.attempt(), task.state(), task.output());
+                if (task.instruction() != null || task.reusedFrom() != null) {
+                    add(hash, task.instruction(), task.reusedFrom());
+                }
             }
             return HexFormat.of().formatHex(hash.digest());
         } catch (NoSuchAlgorithmException impossible) {

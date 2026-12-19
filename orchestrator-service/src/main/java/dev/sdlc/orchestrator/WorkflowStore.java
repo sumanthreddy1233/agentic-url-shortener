@@ -25,12 +25,15 @@ class WorkflowStore {
         UUID id = UUID.randomUUID();
         db.sql("INSERT INTO orchestration.workflow(id, created_at, requirement, state, provider, version) VALUES (?, CURRENT_TIMESTAMP, ?, 'RUNNING', ?, 1)")
                 .params(id, requirement, provider).update();
-        initialize(id, 1);
+        initialize(id, 1, Stage.graph(), "INITIAL", "engineer", "Submitted", null);
         return id;
     }
 
-    private void initialize(UUID id, int version) {
-        var graph = Stage.graph();
+    void initialize(UUID id, int version, List<Stage.Node> graph, String kind, String actor, String reason, Integer source) {
+        db.sql("""
+                INSERT INTO orchestration.plan_revision(workflow_id, version, source_version, kind, actor, reason, requirement, answer)
+                SELECT id, version, ?, ?, ?, ?, requirement, answer FROM orchestration.workflow WHERE id=? AND version=?
+                """).params(source, kind, actor, reason, id, version).update();
         for (var node : graph) {
             db.sql("INSERT INTO orchestration.task(workflow_id, version, stage, state) VALUES (?, ?, ?, 'PENDING')")
                     .params(id, version, node.stage().name()).update();
@@ -53,7 +56,7 @@ class WorkflowStore {
         db.sql("UPDATE orchestration.workflow SET answer=?, version=version+1, state='RUNNING' WHERE id=?")
                 .params(answer, id).update();
         record(id, row.version, Stage.REQUIREMENTS, 0, "CLARIFIED");
-        initialize(id, row.version + 1);
+        initialize(id, row.version + 1, Stage.graph(), "CLARIFICATION", "engineer", "Clarified", row.version);
     }
 
     List<UUID> running(String provider) {
@@ -81,7 +84,7 @@ class WorkflowStore {
                 tasks(id, row.version), history);
     }
 
-    private List<Task> tasks(UUID id, int version) {
+    List<Task> tasks(UUID id, int version) {
         var edges = new EnumMap<Stage, List<Stage>>(Stage.class);
         db.sql("SELECT stage, prerequisite FROM orchestration.edge WHERE workflow_id=? AND version=? ORDER BY prerequisite")
                 .params(id, version).query(rs -> {
@@ -92,7 +95,9 @@ class WorkflowStore {
                 .params(id, version).query((rs, n) -> {
                     Stage stage = Stage.valueOf(rs.getString("stage"));
                     return new Task(stage, rs.getString("state"), rs.getInt("attempt"),
-                            edges.getOrDefault(stage, List.of()), rs.getString("output_text"));
+                            edges.getOrDefault(stage, List.of()), rs.getString("output_text"),
+                            rs.getString("instruction"), rs.getObject("reused_from", Integer.class),
+                            rs.getTimestamp("retry_at") == null ? null : rs.getTimestamp("retry_at").toInstant());
                 }).list();
     }
 
@@ -120,35 +125,56 @@ class WorkflowStore {
         tasks.stream().filter(t -> t.state().equals("SUCCEEDED")).forEach(t -> outputs.put(t.stage(), t.output()));
         for (var task : tasks) {
             if (!task.state().equals("PENDING") || !outputs.keySet().containsAll(task.requires())) continue;
+            if (task.retryAt() != null && now.isBefore(task.retryAt())) continue;
             var inputs = new EnumMap<Stage, String>(Stage.class);
             for (Stage stage : task.requires()) inputs.put(stage, outputs.get(stage));
             int attempt = task.attempt() + 1;
             db.sql("""
-                    UPDATE orchestration.task SET state='RUNNING', attempt=?, lease_until=?
+                    UPDATE orchestration.task SET state='RUNNING', attempt=?, lease_until=?, retry_at=NULL
                     WHERE workflow_id=? AND version=? AND stage=?
                     """).params(attempt, Timestamp.from(now.plusSeconds(120)), id, version, task.stage().name()).update();
             record(id, version, task.stage(), attempt, "CLAIMED");
-            return Optional.of(new Claim(id, version, task.stage(), attempt, row.requirement, row.answer, inputs));
+            return Optional.of(new Claim(id, version, task.stage(), attempt, row.requirement, row.answer, inputs, task.instruction()));
         }
         return Optional.empty();
     }
 
     @Transactional
-    public boolean finish(Claim claim, Result result, Instant now) {
+    public boolean fail(Claim claim, Failure failure, Instant now) {
         UUID id = claim.id();
         var row = lock(id);
         if (row.version != claim.version() || !row.state.equals("RUNNING")) return false;
-        boolean question = result != null && result.question() != null && !result.question().isBlank();
-        String state = result == null ? "FAILED" : question ? "BLOCKED" : "SUCCEEDED";
+        boolean retry = claim.attempt() <= failure.retries;
+        // PostgreSQL and H2 store timestamps with microsecond precision.
+        Timestamp retryAt = retry ? Timestamp.from(now.truncatedTo(java.time.temporal.ChronoUnit.MICROS)
+                .plusSeconds(1L << (claim.attempt() - 1))) : null;
+        int updated = db.sql("""
+                UPDATE orchestration.task SET state=?, retry_at=?, lease_until=NULL
+                WHERE workflow_id=? AND version=? AND stage=? AND attempt=? AND state='RUNNING' AND lease_until>?
+                """).params(retry ? "PENDING" : "FAILED", retryAt, id, row.version, claim.stage().name(),
+                        claim.attempt(), Timestamp.from(now)).update();
+        if (updated != 1) return false;
+        record(id, row.version, claim.stage(), claim.attempt(), failure + (retry ? " RETRY_SCHEDULED" : " HALTED"));
+        if (!retry) stop(id, row.version, "SAFE_STOPPED");
+        return true;
+    }
+
+    @Transactional
+    public boolean finish(Claim claim, Result result, Instant now) {
+        if (result == null) return fail(claim, Failure.PERMANENT, now);
+        UUID id = claim.id();
+        var row = lock(id);
+        if (row.version != claim.version() || !row.state.equals("RUNNING")) return false;
+        boolean question = result.question() != null && !result.question().isBlank();
+        String state = question ? "BLOCKED" : "SUCCEEDED";
         int updated = db.sql("""
                 UPDATE orchestration.task SET state=?, output_text=?, lease_until=NULL
                 WHERE workflow_id=? AND version=? AND stage=? AND attempt=? AND state='RUNNING' AND lease_until>?
-                """).params(state, result == null ? null : question ? result.question() : result.artifact(),
+                """).params(state, question ? result.question() : result.artifact(),
                         id, row.version, claim.stage().name(), claim.attempt(), Timestamp.from(now)).update();
         if (updated == 0) return false;
         record(id, row.version, claim.stage(), claim.attempt(), state);
-        if (result == null) stop(id, row.version, "FAILED");
-        else if (question) stop(id, row.version, "WAITING_FOR_CLARIFICATION");
+        if (question) stop(id, row.version, "WAITING_FOR_CLARIFICATION");
         else if (ReviewPolicy.requiresReview(claim.stage())) {
             stop(id, row.version, "WAITING_FOR_APPROVAL");
             issue(read(id), claim.stage());
@@ -168,7 +194,7 @@ class WorkflowStore {
                 }).list();
     }
 
-    private Review issue(Workflow workflow, Stage stage) {
+    Review issue(Workflow workflow, Stage stage) {
         UUID review = UUID.randomUUID();
         db.sql("""
                 INSERT INTO orchestration.review(id, workflow_id, version, stage, digest,
@@ -238,7 +264,7 @@ class WorkflowStore {
         record(id, version, null, 0, state);
     }
 
-    private void record(UUID id, int version, Stage stage, int attempt, String action) {
+    void record(UUID id, int version, Stage stage, int attempt, String action) {
         db.sql("""
                 INSERT INTO orchestration.history(workflow_id, version, stage, attempt, action, recorded_at)
                 VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)

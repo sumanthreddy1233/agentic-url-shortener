@@ -31,6 +31,7 @@ class EngineeringAgents {
             provider = "replay:v1";
         } else if ("openai".equals(mode) && !key.isBlank()) {
             model = OpenAiChatModel.builder().openAiApi(OpenAiApi.builder().apiKey(key).build())
+                    .retryTemplate(org.springframework.retry.support.RetryTemplate.builder().maxAttempts(1).build())
                     .defaultOptions(OpenAiChatOptions.builder().model(name).build()).build();
             provider = "openai:" + name + ":v1";
         } else {
@@ -97,6 +98,7 @@ class EngineeringAgents {
             case SUMMARY -> "Replay proposal for " + goal + ". " + claim.inputs().get(Stage.VALIDATION)
                     + " Require human review, implementation and build evidence before release.";
         };
+        if (claim.instruction() != null) draft += "\nRevision requested: " + claim.instruction();
         return new Result(draft, null);
     }
 }
