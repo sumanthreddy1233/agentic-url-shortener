@@ -212,7 +212,7 @@ class WorkflowStore {
                 && r.version() == workflow.version()).findFirst().orElseThrow(WorkflowStore::conflict);
     }
 
-    private boolean current(Workflow workflow, Review review) {
+    boolean current(Workflow workflow, Review review) {
         return ReviewPolicy.VERSION.equals(review.policyVersion()) && Instant.now().isBefore(review.expiresAt())
                 && ReviewPolicy.requiresReview(review.stage())
                 && ReviewPolicy.digest(workflow, review.stage()).equals(review.digest());

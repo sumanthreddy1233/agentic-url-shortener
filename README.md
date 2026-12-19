@@ -1,6 +1,27 @@
 # agentic-url-shortener
 Java 21 multi-module project. See the [architecture](docs/architecture.md) and [testing guide](docs/testing-strategy.md) for coverage, prerequisites and scenario commands.
 
+## Open the dashboard
+
+Build the services with `.\mvnw.cmd clean verify` from the repository root. For a local replay demo, start the orchestrator in PowerShell with two distinct passwords. The following example uses PowerShell 7.
+
+```powershell
+$env:ENGINEER_PASSWORD = Read-Host 'Engineer password' -MaskInput
+$env:REVIEWER_PASSWORD = Read-Host 'Reviewer password' -MaskInput
+$env:WORKFLOW_MODE = 'replay'
+.\mvnw.cmd -pl orchestrator-service spring-boot:run
+```
+
+In a separate terminal with Node.js and npm installed, run the following from the repository root.
+
+```powershell
+Set-Location dashboard
+npm.cmd ci
+npm.cmd run dev
+```
+
+Open [Relay](http://127.0.0.1:5173) as Engineer and sign in as Reviewer in another tab. Start a workflow with “Make links enterprise ready”, then clarify the expiration rule. In the reviewer inbox inspect Architecture and record a decision. After approval inspect the summary, revise the test stage under Plans, or restore an earlier version. The Activity tab shows the execution history. See [the dashboard guide](docs/dashboard.md) for verification and limitations.
+
 ## Run an engineering workflow
 
 From the repository root with JDK 21 and JAVA_HOME configured, set distinct ENGINEER_PASSWORD and REVIEWER_PASSWORD environment variables before running `.\mvnw.cmd -pl orchestrator-service spring-boot:run`. Both local accounts are disabled if either password is missing. Only health checks are public. The orchestrator uses HTTP Basic on loopback for this demo. Keep it local. See [review policy](docs/governance.md).

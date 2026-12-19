@@ -112,6 +112,9 @@ class WorkflowInfrastructureTest {
         String path = start("Support link expiration in the existing URL shortener");
         approve(path, 1, "ARCHITECTURE");
         var stale = gate(path, 1, "SUMMARY");
+        var snapshot = get(path + "/snapshot");
+        assertThat(snapshot.path("reviewCurrent").asBoolean()).isTrue();
+        assertThat(snapshot.path("approvals").findValuesAsText("digest")).contains(stale.path("digest").asText());
         var change = Map.of("expectedVersion", 1, "stage", "TESTS", "afterImplementation", true,
                 "instruction", "Check warm cache", "reason", "Verify the implementation draft");
         var revised = post(path + "/replan", "engineer", change);
@@ -126,6 +129,11 @@ class WorkflowInfrastructureTest {
         approve(path, 3, "ARCHITECTURE");
         approve(path, 3, "SUMMARY");
         assertThat(get(path + "/plans").findValuesAsText("kind")).containsExactly("INITIAL", "REPLAN", "ROLLBACK");
+        var entry = get("/api/v1/workflows").path("workflows").findParents("id").stream()
+                .filter(row -> path.endsWith(row.path("id").asText())).findFirst().orElseThrow();
+        assertThat(entry.path("version").asInt()).isEqualTo(3);
+        assertThat(entry.path("rollbacks").asInt()).isEqualTo(1);
+        assertThat(entry.path("state").asText()).isEqualTo("DRAFT_APPROVED");
         assertThat(get(path + "/plans/2/graph").findValuesAsText("output")).anyMatch(s -> s.contains("Check warm cache"));
         assertThat(get(path + "/graph").findValuesAsText("output")).noneMatch(s -> s.contains("Check warm cache"));
     }
